@@ -1,0 +1,31 @@
+# Python bytecode and cache
+__pycache__/
+*.py[cod]
+*$py.class
+
+# Environments
+llasp_env/
+.venv/
+env/
+
+# IDEs and Editors
+.idea/
+.vscode/
+*.swp
+
+# Data and Pickles
+data/
+*.pkl
+
+# Logs and OS files
+*.log
+.DS_Store
+
+# Files from other repo 
+model_training_extension.py
+
+README.md
+
+requirements.txt
+
+test_dataset_generation_extension.py
