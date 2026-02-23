@@ -26,7 +26,7 @@ def incipit():
 def rephrased_label_assignments(labels, predicate_name, test):
     labels_set = ''.join([f'"{x}",' for x in labels[:-1]]) + f'"{labels[-1]}"'
 
-    if not test:
+    if not test:f
         s1 = f'''Develop an ASP program that assigns exactly one label from the specified set {labels_set} to a collection of elements defined by the predicate "{predicate_name}".'''
 
         s2 = f'''Create an ASP application that maps one label belonging to {labels_set} to a set of elements based on the predicate "{predicate_name}".'''

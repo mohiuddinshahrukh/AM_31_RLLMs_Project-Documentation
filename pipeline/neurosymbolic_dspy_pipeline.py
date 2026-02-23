@@ -1,22 +1,41 @@
 import os
 import re
 import random
-import pickle
 from dataclasses import dataclass
-
 import pandas as pd
 import dspy
 import clingo
 from tqdm import tqdm
 
+"""
+Neuro-Symbolic NL → ASP Pipeline using DSPy + Clingo
+
+This script implements an LLM-Modulo architecture:
+
+    Natural Language
+            ↓
+        LLM (Translator)
+            ↓
+        ASP Program
+            ↓
+        Clingo (Symbolic Verifier)
+            ↓
+        Binary Feedback (Valid / Invalid)
+            ↓
+        DSPy Bootstrap Optimization
+
+We evaluate:
+1. Syntactic validity (via Clingo grounding)
+2. Structural match (via α-normalized comparison)
+"""
 # -----------------------------
-# Config
+# Experimental Configuration
 # -----------------------------
-DATA_PATH = os.path.join("data", "../data/train_core.csv")  #
-MODEL_NAME = "gpt-4o-mini"  # GPT model; keep it cheap/fast for compile
-TRAIN_N = 200  # keep small first; raise later (e.g., 500, 1000)
+DATA_PATH = os.path.join("data", "../data/train_core.csv")  # DATA_PATH: source NL→ASP dataset
+MODEL_NAME = "gpt-4o-mini"  # MODEL_NAME: LLM used for translation
+TRAIN_N = 200  # TRAIN_N / DEV_N: subset sizes (kept small for reproducibility)
 DEV_N = 200
-SEED = 56
+SEED = 56  # SEED: ensures deterministic dataset shuffling
 
 # OUTPUT_COMPILED_PATH = "compiled_translator.pkl"
 RESULTS_PATH = "dev_results.csv"
@@ -31,8 +50,9 @@ def set_seed(seed: int):
 
 def normalize_asp(code: str) -> str:
     """
-    Light normalization to reduce trivial syntax issues.
-    We do NOT try to "fix" logic, only avoid formatting pitfalls.
+    Basic formatting normalization.
+    Removes markdown artifacts but does NOT change semantics.
+    This is intentionally lightweight.
     """
     if code is None:
         return ""
@@ -47,8 +67,12 @@ def normalize_asp(code: str) -> str:
 
 def clingo_syntax_ok(asp_code: str) -> bool:
     """
-    Returns True if clingo can parse+ground the program without error.
-    This checks *syntactic validity* (and basic grounding), not semantic correctness.
+    Symbolic verifier.
+    Checks whether the generated ASP program:
+        1. Parses correctly
+        2. Grounds successfully in Clingo
+
+    This enforces syntactic correctness but does not check semantic equivalence.
     """
     asp_code = normalize_asp(asp_code)
     if not asp_code:
@@ -73,7 +97,9 @@ class Result:
 # DSPy program
 # -----------------------------
 class TextToASP(dspy.Signature):
-    """Translate a natural-language instruction into valid ASP code for clingo."""
+    # DSPy Signature:
+    # Defines the NL → ASP translation task.
+    # The output constraints strongly influence structural correctness.
     description: str = dspy.InputField()
 
     asp_code: str = dspy.OutputField(
@@ -92,6 +118,10 @@ class TextToASP(dspy.Signature):
 
 
 class Translator(dspy.Module):
+    # Translator module:
+    # Uses Chain-of-Thought reasoning internally,
+    # but returns ONLY the final ASP code.
+    # This separates reasoning from output structure.
     def __init__(self):
         super().__init__()
         # ChainOfThought helps, but we still want final output to be pure ASP.
@@ -106,7 +136,17 @@ class Translator(dspy.Module):
 # -----------------------------
 # Metric
 # -----------------------------
+
+
 def asp_validity_metric(example, pred, trace=None) -> bool:
+    """
+    Optimization metric used by BootstrapFewShot.
+
+    The teleprompter searches for few-shot examples that
+    maximize syntactic validity as judged by Clingo.
+
+    This implements the "external verifier" principle of LLM-Modulo.
+    """
     return clingo_syntax_ok(getattr(pred, "asp_code", ""))
 
 
@@ -135,6 +175,14 @@ def load_examples(csv_path: str, n_rows: int):
 # Evaluation
 # -----------------------------
 def evaluate(program: dspy.Module, dataset, save_path=None):
+    """
+    Optimization metric used by BootstrapFewShot.
+
+    The teleprompter searches for few-shot examples that
+    maximize syntactic validity as judged by Clingo.
+
+    This implements the "external verifier" principle of LLM-Modulo.
+    """
     rows = []
     valid_count = 0
     exact_count = 0
@@ -171,6 +219,17 @@ def evaluate(program: dspy.Module, dataset, save_path=None):
 
 
 def canonicalize(code: str) -> str:
+    """
+    Canonicalization for structural comparison.
+
+    This performs:
+        1. Formatting normalization
+        2. Operator spacing normalization
+        3. α-normalization (variable renaming invariance)
+
+    This allows us to compare ASP programs
+    modulo variable renaming and formatting.
+    """
     code = normalize_asp(code)
 
     # Collapse whitespace
@@ -207,9 +266,14 @@ def canonicalize(code: str) -> str:
     return code.strip()
 
 
-# -----------------------------
-# Main
-# -----------------------------
+# =============================
+# Main Experiment Loop
+# =============================
+# 1. Configure LLM
+# 2. Load dataset
+# 3. Evaluate zero-shot baseline
+# 4. Compile optimized program using DSPy
+# 5. Evaluate optimized program
 def main():
     set_seed(SEED)
 
